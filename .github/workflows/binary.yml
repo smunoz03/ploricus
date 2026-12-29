@@ -1,0 +1,69 @@
+name: Binary
+
+on:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - ploricus.spec
+      - scripts/**
+      - ploricus/interface/tui/**
+      - .github/actions/**
+      - .github/workflows/binary.yml
+  push:
+    branches:
+      - main
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - ploricus.spec
+      - scripts/**
+      - ploricus/interface/tui/**
+      - .github/actions/**
+      - .github/workflows/binary.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  binary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00  # v6.0.0
+        with:
+          go-version-file: ploricus/interface/tui/go.mod
+          cache-dependency-path: ploricus/interface/tui/go.sum
+      - uses: ./.github/actions/setup-python-env
+      - run: make tui-build
+      - run: uv run --frozen pyinstaller ploricus.spec --noconfirm
+      - run: dist/ploricus --version
+      - name: Binary bundles the TUI sidecar and the provider dependencies
+        run: |
+          uv run --frozen pyi-archive_viewer -l -r dist/ploricus > archive.txt
+          grep -E "ploricus/bin/ploricus-tui" archive.txt >/dev/null
+          grep -E "'google\.auth\.transport\.requests'" archive.txt >/dev/null
+          grep -E "'boto3\.session'" archive.txt >/dev/null
+      - name: Binary reaches Vertex AI and Bedrock authentication
+        env:
+          PLORICUS_TELEMETRY: "false"
+          PLORICUS_IMAGE: alpine:3.20
+          VERTEXAI_PROJECT: ploricus-ci
+          VERTEXAI_LOCATION: us-central1
+          AWS_REGION: us-east-1
+        run: |
+          mkdir -p /tmp/target && echo 'print("hi")' > /tmp/target/app.py
+          PLORICUS_LLM=vertex_ai/gemini-2.5-pro dist/ploricus -n -t /tmp/target --scan-mode quick > vertex.log 2>&1 || true
+          grep -q "DefaultCredentialsError" vertex.log
+          if grep -q "No module named" vertex.log; then exit 1; fi
+          PLORICUS_LLM=bedrock/anthropic.claude-3-5-sonnet-20240620-v1:0 dist/ploricus -n -t /tmp/target --scan-mode quick > bedrock.log 2>&1 || true
+          grep -q "Unable to locate credentials" bedrock.log
+          if grep -q "No module named" bedrock.log; then exit 1; fi

@@ -1,0 +1,10 @@
+Ploricus
+Copyright 2026 Ploricus contributors
+
+Ploricus is derived from usestrix/strix (https://github.com/usestrix/strix),
+licensed under Apache License 2.0. Significant modifications have been made,
+including telemetry removal and a custom proof-of-concept verification layer.
+
+Original work:
+Copyright 2025 OmniSecure Inc.
+Licensed under the Apache License, Version 2.0. See the LICENSE file.

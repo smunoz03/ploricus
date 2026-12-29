@@ -1,0 +1,156 @@
+---
+title: "CI/CD Integration"
+description: "Run Ploricus in any CI/CD pipeline"
+---
+
+Ploricus runs in headless mode for automated pipelines.
+
+## Headless Mode
+
+Use the `-n` or `--non-interactive` flag:
+
+```bash
+ploricus -n --target ./app --scan-mode quick
+```
+
+For pull-request style CI runs, Ploricus automatically scopes quick scans to changed files. You can force this behavior and set a base ref explicitly:
+
+```bash
+ploricus -n --target ./app --scan-mode quick --scope-mode diff --diff-base origin/main
+```
+
+## Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | No vulnerabilities found (with `--fail-on`, none at or above the threshold) |
+| 1 | Execution error |
+| 2 | Vulnerabilities found (with `--fail-on`, at least one at or above the threshold) |
+
+To fail only on serious findings, pass `--fail-on` with a minimum severity. Lower findings are still reported but exit `0`, so a passing job does not mean the report is empty.:
+
+```bash
+ploricus -n --target ./app --scan-mode quick --fail-on high
+```
+
+## Local Docker Targets
+
+To scan a web app that runs in a local Docker container, put the sandbox on the same Docker network as the app. The sandbox does not read the `/etc/hosts` file of the host. Use a network alias for the hostname instead.
+
+```bash
+docker network create ploricus-lab
+docker network connect --alias myapp.local ploricus-lab <target-container>
+export PLORICUS_DOCKER_SANDBOX_NETWORK=ploricus-lab
+ploricus -n -t http://myapp.local:8000 --scan-mode quick
+```
+
+Use the port that the app listens on inside its container, not the published port.
+
+If the app does not need a specific hostname, you can scan the published port instead. Ploricus rewrites `localhost` and `127.0.0.1` targets to the Docker host:
+
+```bash
+ploricus -n -t http://localhost:8080 --scan-mode quick
+```
+
+### Black-Box Scan in GitHub Actions
+
+This job starts the app with Docker Compose and scans it on the Compose network:
+
+```yaml .github/workflows/ploricus-dast.yml
+name: Ploricus black-box scan
+on: [pull_request]
+
+jobs:
+  dast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the app
+        run: docker compose up -d --wait
+      - name: Install Ploricus
+        run: pip install git+https://github.com/smunoz03/ploricus
+      - name: Run Ploricus
+        env:
+          PLORICUS_LLM: ${{ secrets.PLORICUS_LLM }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          PLORICUS_DOCKER_SANDBOX_NETWORK: ploricus-lab
+        run: ploricus -n -t http://myapp.local:8000 --scan-mode quick --fail-on high
+```
+
+The `docker-compose.yml` file gives the network a fixed name and the app a hostname alias:
+
+```yaml docker-compose.yml
+services:
+  app:
+    build: .
+    networks:
+      default:
+        aliases:
+          - myapp.local
+
+networks:
+  default:
+    name: ploricus-lab
+```
+
+## GitLab CI
+
+```yaml .gitlab-ci.yml
+security-scan:
+  image: docker:latest
+  services:
+    - docker:dind
+  variables:
+    PLORICUS_LLM: $PLORICUS_LLM
+    LLM_API_KEY: $LLM_API_KEY
+  script:
+    - pip install git+https://github.com/smunoz03/ploricus
+    - ploricus -n -t ./ --scan-mode quick
+```
+
+## Jenkins
+
+```groovy Jenkinsfile
+pipeline {
+    agent any
+    environment {
+        PLORICUS_LLM = credentials('ploricus-llm')
+        LLM_API_KEY = credentials('llm-api-key')
+    }
+    stages {
+        stage('Security Scan') {
+            steps {
+                sh 'pip install git+https://github.com/smunoz03/ploricus'
+                sh 'ploricus -n -t ./ --scan-mode quick'
+            }
+        }
+    }
+}
+```
+
+## CircleCI
+
+```yaml .circleci/config.yml
+version: 2.1
+jobs:
+  security-scan:
+    docker:
+      - image: cimg/base:current
+    steps:
+      - checkout
+      - setup_remote_docker
+      - run:
+          name: Install Ploricus
+          command: pip install git+https://github.com/smunoz03/ploricus
+      - run:
+          name: Run Scan
+          command: ploricus -n -t ./ --scan-mode quick
+```
+
+<Note>
+All CI platforms require Docker access. Ensure your runner has Docker available.
+</Note>
+
+<Tip>
+If diff-scope fails in CI, fetch full git history (for example, `fetch-depth: 0` in GitHub Actions) so merge-base and branch comparison can be resolved.
+</Tip>
